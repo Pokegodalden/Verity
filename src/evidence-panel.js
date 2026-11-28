@@ -71,14 +71,16 @@ export function createEvidencePanel({ original, sourceLabel, sample = false, rec
 
   if (recheck) {
     const controls = node('div', undefined, 'recheck-controls');
+    const note = node('p', 'Rechecking sends this claim for another evidence search.', 'evidence-note');
+    note.id = `recheck-note-${crypto.randomUUID()}`;
     const button = node('button', 'Recheck', 'recheck-button');
     button.type = 'button';
-    button.setAttribute('aria-description', 'Sends this claim for another evidence search.');
+    button.setAttribute('aria-describedby', note.id);
     const feedback = node('p', '', 'recheck-feedback');
     feedback.setAttribute('role', 'status');
     const revisions = node('div', undefined, 'recheck-history');
     controls.append(button, feedback);
-    body.append(node('p', 'Rechecking sends this claim for another evidence search.', 'evidence-note'), controls, revisions);
+    body.append(note, controls, revisions);
     let running = false;
     let previous = original;
 
