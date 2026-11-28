@@ -1,5 +1,7 @@
 import './style.css';
 import { sampleChecks } from './sample-checks.js';
+import { evidenceUrl, normalizedClaim, selectEvidence } from './evidence.js';
+import { createEvidencePanel } from './evidence-panel.js';
 
 const startButton = document.querySelector('#start');
 const stopButton = document.querySelector('#stop');
@@ -28,6 +30,8 @@ const demoFallback = document.querySelector('#demo-fallback');
 const guideKey = 'verity-welcome-guide-seen';
 const idleFeedMessage = emptyMessage.textContent;
 const sampleIntervalMs = 2000;
+const recheckCooldownMs = 6000;
+const recheckTimeoutMs = 30000;
 const requiredFields = [
   'claim_id', 'speaker', 'timestamp', 'claim', 'verdict',
   'confidence', 'explanation',
@@ -169,18 +173,7 @@ function sourceLabel(url) {
 
 function sourceLinks(value) {
   if (typeof value !== 'string') return [];
-  const urls = [];
-  for (const part of value.split('|')) {
-    const source = part.trim();
-    if (!/^https?:\/\/[^/\s]/i.test(source)) continue;
-    try {
-      const url = new URL(source);
-      if (url.hostname && !url.username && !url.password) urls.push(url);
-    } catch {
-      // Evidence can include malformed URLs or a plain-text explanation.
-    }
-  }
-  return urls;
+  return value.split('|').map(part => evidenceUrl(part.trim())).filter(Boolean);
 }
 
 function renderSources(urls) {
@@ -204,18 +197,49 @@ function renderSources(urls) {
   return list;
 }
 
+function isCompleteCheck(check) {
+  return requiredFields.every(field => typeof check?.[field] === 'string' && check[field].trim());
+}
+
+function checkResult(feed, check, minimumSequence) {
+  const cited = sourceLinks(check.sources);
+  const evidence = selectEvidence(feed, check, cited, minimumSequence);
+  // Older events carried links only. New evidence and recheck events must
+  // refer to citations from an actual tool result for this claim.
+  const requiresReceipt = minimumSequence !== undefined || 'evidence_receipt' in check
+    || 'evidence_claim' in check || 'evidence_results' in check;
+  const sources = requiresReceipt ? evidence.map(source => new URL(source.url)) : cited;
+  return {
+    evidence,
+    sources,
+    verdict: sources.length ? check.verdict.trim() : 'Unverified',
+    explanation: sources.length
+      ? check.explanation
+      : 'Insufficient evidence. No valid source was provided for this claim.',
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+function hasOpenEvidenceInView() {
+  const viewport = claimScroll.getBoundingClientRect();
+  return [...claims.querySelectorAll('.evidence-panel[open] .evidence-body')].some(panel => {
+    const bounds = panel.getBoundingClientRect();
+    return bounds.top < viewport.bottom && bounds.bottom > viewport.top;
+  });
+}
+
 function addClaim(feed, check) {
-  if (!requiredFields.every(field => typeof check?.[field] === 'string' && check[field].trim())) {
+  if (!isCompleteCheck(check)) {
     console.warn('Verity sent an incomplete fact-check.');
     return { displayed: false, reason: 'Incomplete fact-check.' };
   }
   if (feed.claimIds.has(check.claim_id)) return { displayed: false, reason: 'Duplicate claim ID.' };
 
-  const sources = sourceLinks(check.sources);
-  const verdict = sources.length ? check.verdict.trim() : 'Unverified';
-  const explanation = sources.length
-    ? check.explanation
-    : 'Insufficient evidence. No valid source was provided for this claim.';
+  const result = checkResult(feed, check);
+  const { sources, verdict, explanation } = result;
+  if (!feed.isSample && result.evidence.length) feed.hasVerifiedEvidence = true;
+  const canRecheck = !feed.isSample && (result.evidence.length > 0
+    || (verdict.toLowerCase() === 'unverified' && feed.hasVerifiedEvidence));
 
   const card = document.createElement('article');
   card.className = 'claim';
@@ -241,8 +265,15 @@ function addClaim(feed, check) {
     evidence.append(renderSources(sources), element('p', `${confidence[0].toUpperCase()}${confidence.slice(1)} confidence`, 'confidence'));
     card.append(evidence);
   }
+  card.append(createEvidencePanel({
+    original: result,
+    sourceLabel,
+    sample: feed.isSample,
+    recheck: canRecheck ? () => requestRecheck(feed, check) : undefined,
+    signal: feed.endController?.signal,
+  }));
   const scrollTop = claimScroll.scrollTop;
-  const readingEarlier = scrollTop > 1;
+  const readingEarlier = scrollTop > 1 || hasOpenEvidenceInView();
   const previousHeight = readingEarlier ? claimScroll.scrollHeight : 0;
   if (!readingEarlier) card.classList.add('arriving');
   claims.prepend(card);
@@ -251,7 +282,7 @@ function addClaim(feed, check) {
   if (readingEarlier) {
     // Offset the added height so the card the viewer is reading stays in place.
     claimScroll.scrollTop = scrollTop + claimScroll.scrollHeight - previousHeight;
-    setNewChecks(newChecks + 1);
+    setNewChecks(claimScroll.scrollTop > 1 ? newChecks + 1 : 0);
   } else {
     setNewChecks(0);
   }
@@ -309,13 +340,66 @@ function receiveClaim(session, check) {
   if (activeSession !== session || session.stopping) {
     return { displayed: false, reason: 'Session ended.' };
   }
+  if (check?.recheck_id) return receiveRecheck(session, check);
   if (session.conversation) return addClaim(session, check);
   return new Promise(resolve => session.pendingChecks.push({ check, resolve }));
+}
+
+function settleRecheck(session, outcome) {
+  const pending = session.pendingRecheck;
+  if (!pending) return;
+  session.pendingRecheck = undefined;
+  clearTimeout(pending.timeout);
+  pending.resolve(outcome);
+}
+
+function requestRecheck(session, check) {
+  if (activeSession !== session || !session.conversation || session.endController.signal.aborted) {
+    return { error: 'Recheck is available during a live session.' };
+  }
+  if (session.pendingRecheck) return { error: 'Another recheck is already running.' };
+  if (Date.now() < session.recheckAvailableAt) return { error: 'Wait a few seconds before rechecking again.' };
+  if (check.claim.length > 1200) return { error: 'This claim is too long to recheck.' };
+
+  const requestId = crypto.randomUUID();
+  const command = { request_id: requestId, claim_id: check.claim_id, claim: check.claim };
+  session.recheckAvailableAt = Date.now() + recheckCooldownMs;
+  return new Promise(resolve => {
+    const timeout = setTimeout(() => {
+      settleRecheck(session, { error: 'Recheck took too long. Try again.' });
+    }, recheckTimeoutMs);
+    session.pendingRecheck = {
+      requestId, claimId: check.claim_id, claim: normalizedClaim(check.claim),
+      evidenceSequence: session.evidenceSequence, resolve, timeout,
+    };
+    try {
+      session.conversation.sendUserMessage(`ROOM_NOTES_RECHECK ${JSON.stringify(command)}`);
+    } catch {
+      settleRecheck(session, { error: 'Could not start a recheck. Try again.' });
+    }
+  });
+}
+
+function receiveRecheck(session, check) {
+  const pending = session.pendingRecheck;
+  if (!pending || !isCompleteCheck(check) || check.recheck_id !== pending.requestId
+    || check.claim_id !== pending.claimId || normalizedClaim(check.claim) !== pending.claim) {
+    return { displayed: false, reason: 'Recheck did not match an active request.' };
+  }
+  const result = checkResult(session, check, pending.evidenceSequence);
+  settleRecheck(session, { result });
+  return { displayed: true, verdict: result.verdict, sourceCount: result.sources.length };
+}
+
+function stopRechecks(session) {
+  session.endController.abort();
+  settleRecheck(session, { error: 'The session ended before the recheck finished.' });
 }
 
 function finishSession(session, state, message) {
   if (activeSession !== session) return;
   activeSession = undefined;
+  stopRechecks(session);
   for (const { resolve } of session.pendingChecks.splice(0)) {
     resolve({ displayed: false, reason: 'Session ended before connecting.' });
   }
@@ -338,6 +422,12 @@ async function connectSession(session) {
   try {
     const conversation = await session.frame.contentWindow.startVerityConversation({
       clientTools: { push_fact_check: check => receiveClaim(session, check) },
+      onAgentToolResponse: event => {
+        if (activeSession === session && !session.stopping && event.is_called && !event.is_error
+          && (event.tool_name === 'search_evidence' || event.tool_name === 'retrieve_verdict_evidence')) {
+          session.evidenceSequence += 1;
+        }
+      },
       onDisconnect: details => {
         if (session.stopping) return;
         finishSession(session, 'disconnected', 'Session disconnected. Start again to reconnect.');
@@ -383,7 +473,11 @@ startButton.addEventListener('click', () => {
   frame.allow = 'microphone; autoplay';
   frame.src = '/session.html';
 
-  const session = { frame, claimIds: new Set(), pendingChecks: [], stopping: false };
+  const session = {
+    frame, claimIds: new Set(), pendingChecks: [], stopping: false,
+    usedEvidenceReceipts: new Set(), evidenceSequence: 0,
+    endController: new AbortController(), recheckAvailableAt: 0,
+  };
   stopSamplePlayback();
   activeSession = session;
   delete status.dataset.conversationId;
@@ -401,6 +495,7 @@ stopButton.addEventListener('click', () => {
     return;
   }
   session.stopping = true;
+  stopRechecks(session);
   updateStatus('stopping', 'Stopping…');
   void closeSession(session);
 });
