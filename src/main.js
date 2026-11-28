@@ -39,7 +39,7 @@ const idleFeedMessage = emptyMessage.textContent;
 const sampleIntervalMs = 2000;
 const recheckCooldownMs = 6000;
 const recheckTimeoutMs = 30000;
-const frameLoadTimeoutMs = 10000;
+const connectTimeoutMs = 15000;
 const closeTimeoutMs = 4000;
 const requiredFields = [
   'claim_id', 'speaker', 'timestamp', 'claim', 'verdict',
@@ -146,7 +146,7 @@ function updateFilterView() {
   for (const entry of feedEntries) {
     const bucket = verdictBucket(entry.verdict);
     if (bucket in totals) totals[bucket] += 1;
-    const matches = activeFilter === 'all' || bucket === activeFilter;
+    const matches = activeFilter === 'all' || bucket === activeFilter || entry.pinned;
     entry.card.hidden = !matches;
     if (matches) visibleCount += 1;
   }
@@ -163,6 +163,7 @@ function updateFilterView() {
 for (const button of filterButtons) {
   button.addEventListener('click', () => {
     activeFilter = button.dataset.filter;
+    for (const entry of feedEntries) entry.pinned = false;
     updateFilterView();
     claimScroll.scrollTop = 0;
     setNewChecks(0);
@@ -272,11 +273,11 @@ muteButton.addEventListener('click', () => {
 });
 
 document.addEventListener('keydown', event => {
+  if (event.repeat || event.isComposing) return;
   if (event.key.toLowerCase() !== 'm' || event.metaKey || event.ctrlKey || event.altKey) return;
   if (demoDialog.open || welcomeGuide.open) return;
   const target = event.target;
-  if (target instanceof HTMLElement && (target.isContentEditable
-    || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+  if (!(target instanceof Node) || !micBar.contains(target)) return;
   if (activeSession?.conversation && !activeSession.stopping) {
     event.preventDefault();
     muteButton.click();
@@ -422,6 +423,7 @@ function addClaim(feed, check) {
     explanation: result.explanation,
     sources: result.sources,
     revised: false,
+    pinned: false,
     card,
   };
 
@@ -443,8 +445,12 @@ function addClaim(feed, check) {
     sample: feed.isSample,
     recheck: canRecheck ? () => requestRecheck(feed, check) : undefined,
     onResult: revisedResult => {
+      if (activeFilter !== 'all' && verdictBucket(revisedResult.verdict) !== activeFilter) {
+        entry.pinned = true;
+      }
       applyResult(revisedResult, true);
       updateFilterView();
+      feedAnnouncer.textContent = `Check revised to ${revisedResult.verdict}. ${check.claim}`;
     },
     signal: feed.endController?.signal,
   });
@@ -572,7 +578,9 @@ function settleRecheck(session, outcome) {
   const pending = session.pendingRecheck;
   if (!pending) return;
   session.pendingRecheck = undefined;
+  session.searching = false;
   clearTimeout(pending.timeout);
+  refreshLiveStatus(session);
   pending.resolve(outcome);
 }
 
@@ -595,6 +603,8 @@ function requestRecheck(session, check) {
       requestId, claimId: check.claim_id, claim: normalizedClaim(check.claim),
       evidenceSequence: session.evidenceSequence, resolve, timeout,
     };
+    session.searching = true;
+    refreshLiveStatus(session);
     try {
       session.conversation.sendUserMessage(`ROOM_NOTES_RECHECK ${JSON.stringify(command)}`);
     } catch {
@@ -622,7 +632,7 @@ function stopRechecks(session) {
 function finishSession(session, state, message) {
   if (activeSession !== session) return;
   activeSession = undefined;
-  clearTimeout(session.frameLoadTimer);
+  clearTimeout(session.connectTimer);
   stopRechecks(session);
   for (const { resolve } of session.pendingChecks.splice(0)) {
     resolve({ displayed: false, reason: 'Session ended before connecting.' });
@@ -691,6 +701,7 @@ async function connectSession(session) {
     });
 
     if (activeSession !== session) return;
+    clearTimeout(session.connectTimer);
     session.conversation = conversation;
     status.dataset.conversationId = conversation.getId();
     // A failed or cancelled connection leaves the last session's feed intact.
@@ -730,21 +741,20 @@ startButton.addEventListener('click', () => {
     muted: false, agentMode: 'listening', searching: false,
     usedEvidenceReceipts: new Set(), evidenceSequence: 0,
     endController: new AbortController(), recheckAvailableAt: 0,
-    frameLoadTimer: undefined,
+    connectTimer: undefined,
   };
   stopSamplePlayback();
   activeSession = session;
   delete status.dataset.conversationId;
   updateStatus('connecting', 'Starting the room session…');
 
-  session.frameLoadTimer = setTimeout(() => {
-    finishSession(session, 'disconnected', 'Could not start Verity. Check your connection and retry.');
-  }, frameLoadTimeoutMs);
+  session.connectTimer = setTimeout(() => {
+    finishSession(session, 'disconnected', 'Connection timed out. Check your microphone and connection, then retry.');
+  }, connectTimeoutMs);
   frame.addEventListener('error', () => {
     finishSession(session, 'disconnected', 'Could not load Verity voice session. Check your connection and retry.');
   }, { once: true });
   frame.addEventListener('load', () => {
-    clearTimeout(session.frameLoadTimer);
     void connectSession(session);
   }, { once: true });
   document.body.append(frame);

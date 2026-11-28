@@ -19,14 +19,19 @@ test('evidenceUrl validates http(s) URLs and rejects credentials or other scheme
   assert.equal(evidenceUrl('not a url'), null);
 });
 
-test('normalizedUrlKey ignores fragments, tracking params, and trailing slashes', () => {
-  const a = normalizedUrlKey(new URL('https://science.nasa.gov/sun/facts/'));
-  const b = normalizedUrlKey(new URL('https://science.nasa.gov/sun/facts#overview'));
-  const c = normalizedUrlKey(new URL('https://science.nasa.gov/sun/facts/?utm_source=verity&fbclid=123'));
-  assert.equal(a, 'https://science.nasa.gov/sun/facts');
-  assert.equal(b, a);
-  assert.equal(c, a);
-  assert.equal(normalizedUrlKey(new URL('https://example.com/')), 'https://example.com/');
+test('normalizedUrlKey strips tracking params while preserving fragments and trailing slashes', () => {
+  const base = normalizedUrlKey(new URL('https://science.nasa.gov/sun/facts/'));
+  const tracked = normalizedUrlKey(new URL('https://science.nasa.gov/sun/facts/?utm_source=verity&fbclid=123'));
+  assert.equal(base, 'https://science.nasa.gov/sun/facts/');
+  assert.equal(tracked, base);
+  assert.notEqual(
+    normalizedUrlKey(new URL('https://publisher.example/#/saturn')),
+    normalizedUrlKey(new URL('https://publisher.example/#/mars')),
+  );
+  assert.notEqual(
+    normalizedUrlKey(new URL('https://publisher.example/record')),
+    normalizedUrlKey(new URL('https://publisher.example/record/')),
+  );
 });
 
 test('selectEvidence matches cited results beyond the first 5 search results', () => {
@@ -42,7 +47,7 @@ test('selectEvidence matches cited results beyond the first 5 search results', (
     evidence_claim: 'Mars has two moons.',
     evidence_results: results,
   };
-  const cited = [new URL('https://example.com/article-7/')];
+  const cited = [new URL('https://example.com/article-7')];
 
   const matched = selectEvidence(session, check, cited);
   assert.equal(matched.length, 1);
@@ -50,7 +55,7 @@ test('selectEvidence matches cited results beyond the first 5 search results', (
   assert.equal(session.usedEvidenceReceipts.has('receipt-1'), true);
 });
 
-test('selectEvidence matches normalized URLs and preserves tool URL', () => {
+test('selectEvidence matches tracking-param variants and rejects distinct hash routes or paths', () => {
   const session = makeSession();
   const check = {
     claim: 'The Sun is a star.',
@@ -62,11 +67,35 @@ test('selectEvidence matches normalized URLs and preserves tool URL', () => {
       content: 'The Sun is a G2 V star.',
     }],
   };
-  const cited = [new URL('https://science.nasa.gov/sun/facts?utm_medium=social#facts')];
+  const cited = [new URL('https://science.nasa.gov/sun/facts/?utm_medium=social')];
 
   const matched = selectEvidence(session, check, cited);
   assert.equal(matched.length, 1);
   assert.equal(matched[0].url, 'https://science.nasa.gov/sun/facts/');
+
+  const hashMismatch = selectEvidence(makeSession(), {
+    claim: 'Mars has two moons.',
+    evidence_receipt: 'receipt-hash',
+    evidence_claim: 'Mars has two moons.',
+    evidence_results: [{
+      url: 'https://publisher.example/#/saturn',
+      title: 'Saturn',
+      content: 'Saturn page.',
+    }],
+  }, [new URL('https://publisher.example/#/mars')]);
+  assert.deepEqual(hashMismatch, []);
+
+  const slashMismatch = selectEvidence(makeSession(), {
+    claim: 'Record exists.',
+    evidence_receipt: 'receipt-slash',
+    evidence_claim: 'Record exists.',
+    evidence_results: [{
+      url: 'https://publisher.example/record/',
+      title: 'Record directory',
+      content: 'Directory listing.',
+    }],
+  }, [new URL('https://publisher.example/record')]);
+  assert.deepEqual(slashMismatch, []);
 });
 
 test('selectEvidence does not burn receipt when no cited URLs match, and blocks replay once matched', () => {

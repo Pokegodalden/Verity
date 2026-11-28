@@ -66,8 +66,16 @@ export function createEvidencePanel({ original, sourceLabel, sample = false, rec
     summary.textContent = panel.open ? 'Hide evidence' : 'Show evidence';
   });
 
-  if (original.checkedAt && !sample) body.append(dateLine('Checked ', original.checkedAt));
-  body.append(sourceRows(original, sourceLabel, sample));
+  const originalSection = node('section', undefined, 'original-check');
+  originalSection.append(node('h4', `Original check · ${original.verdict}`));
+  if (original.checkedAt && !sample) originalSection.append(dateLine('Checked ', original.checkedAt));
+  if (original.confidence && original.sources.length) {
+    const conf = original.confidence.trim().toLowerCase();
+    if (conf) originalSection.append(node('p', `${conf[0].toUpperCase()}${conf.slice(1)} confidence`, 'evidence-note'));
+  }
+  if (original.explanation) originalSection.append(node('p', original.explanation, 'evidence-note'));
+  originalSection.append(sourceRows(original, sourceLabel, sample));
+  body.append(originalSection);
 
   if (recheck) {
     const controls = node('div', undefined, 'recheck-controls');

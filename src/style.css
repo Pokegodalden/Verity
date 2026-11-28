@@ -288,7 +288,8 @@ h1 {
 .evidence-label { color: var(--muted); font: 500 11px / 16px var(--mono); }
 .evidence-note, .recheck-feedback { color: var(--muted); font-size: 12px; line-height: 17px; }
 .evidence-excerpt, .recheck-change { font-size: 13px; line-height: 19px; }
-.recheck-revision h4 { color: var(--accent); font-size: 14px; line-height: 20px; }
+.original-check { display: grid; gap: 6px; min-width: 0; }
+.original-check h4, .recheck-revision h4 { color: var(--accent); font-size: 14px; line-height: 20px; }
 .recheck-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 .recheck-button { min-height: 38px; padding: 4px 13px; background: var(--tint); color: var(--accent); font-size: 13px; }
 .recheck-button[aria-disabled="true"] { opacity: .55; cursor: default; }

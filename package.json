@@ -12,6 +12,7 @@
     "@elevenlabs/client": "1.35.0"
   },
   "devDependencies": {
+    "playwright-core": "^1.65.1",
     "vite": "8.3.7"
   },
   "private": true

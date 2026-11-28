@@ -21,12 +21,8 @@ export function evidenceUrl(value) {
 
 export function normalizedUrlKey(url) {
   const copy = new URL(url.href);
-  copy.hash = '';
   for (const key of [...copy.searchParams.keys()]) {
     if (trackingParams.test(key)) copy.searchParams.delete(key);
-  }
-  if (copy.pathname.length > 1 && copy.pathname.endsWith('/')) {
-    copy.pathname = copy.pathname.slice(0, -1);
   }
   return copy.href;
 }
