@@ -32,6 +32,8 @@ const idleFeedMessage = emptyMessage.textContent;
 const sampleIntervalMs = 2000;
 const recheckCooldownMs = 6000;
 const recheckTimeoutMs = 30000;
+const frameLoadTimeoutMs = 10000;
+const closeTimeoutMs = 4000;
 const requiredFields = [
   'claim_id', 'speaker', 'timestamp', 'claim', 'verdict',
   'confidence', 'explanation',
@@ -201,6 +203,11 @@ function isCompleteCheck(check) {
   return requiredFields.every(field => typeof check?.[field] === 'string' && check[field].trim());
 }
 
+function formatConfidence(value) {
+  const text = value.trim().toLowerCase();
+  return text ? `${text[0].toUpperCase()}${text.slice(1)} confidence` : '';
+}
+
 function checkResult(feed, check, minimumSequence) {
   const cited = sourceLinks(check.sources);
   const evidence = selectEvidence(feed, check, cited, minimumSequence);
@@ -212,6 +219,8 @@ function checkResult(feed, check, minimumSequence) {
   return {
     evidence,
     sources,
+    requiresReceipt,
+    confidence: check.confidence.trim(),
     verdict: sources.length ? check.verdict.trim() : 'Unverified',
     explanation: sources.length
       ? check.explanation
@@ -236,14 +245,13 @@ function addClaim(feed, check) {
   if (feed.claimIds.has(check.claim_id)) return { displayed: false, reason: 'Duplicate claim ID.' };
 
   const result = checkResult(feed, check);
-  const { sources, verdict, explanation } = result;
-  if (!feed.isSample && result.evidence.length) feed.hasVerifiedEvidence = true;
-  const canRecheck = !feed.isSample && (result.evidence.length > 0
+  const { sources, verdict } = result;
+  if (!feed.isSample && (result.evidence.length || result.requiresReceipt)) feed.hasVerifiedEvidence = true;
+  const canRecheck = !feed.isSample && (result.evidence.length > 0 || result.requiresReceipt
     || (verdict.toLowerCase() === 'unverified' && feed.hasVerifiedEvidence));
 
   const card = document.createElement('article');
   card.className = 'claim';
-  card.dataset.verdict = verdict.toLowerCase();
   const meta = document.createElement('div');
   meta.className = 'claim-meta';
   const initial = element('span', [...check.speaker.trim()][0].toLocaleUpperCase(), 'speaker-initial');
@@ -252,26 +260,50 @@ function addClaim(feed, check) {
   divider.setAttribute('aria-hidden', 'true');
   meta.append(initial, element('span', check.speaker, 'speaker'), divider, element('span', check.timestamp, 'claim-time'));
   if (feed.isSample) meta.append(element('span', 'Sample', 'sample-tag'));
-  card.append(
-    meta,
-    element('h3', `Claim: ${check.claim}`),
-    element('p', `Verdict: ${verdict}`, 'verdict'),
-    element('p', explanation, 'explanation'),
-  );
-  if (sources.length) {
-    const evidence = document.createElement('div');
-    evidence.className = 'claim-evidence';
-    const confidence = check.confidence.trim();
-    evidence.append(renderSources(sources), element('p', `${confidence[0].toUpperCase()}${confidence.slice(1)} confidence`, 'confidence'));
-    card.append(evidence);
-  }
-  card.append(createEvidencePanel({
+  const verdictEl = element('p', '', 'verdict');
+  const explanationEl = element('p', '', 'explanation');
+  let evidenceEl;
+  let revisedTag;
+
+  const panel = createEvidencePanel({
     original: result,
     sourceLabel,
     sample: feed.isSample,
     recheck: canRecheck ? () => requestRecheck(feed, check) : undefined,
+    onResult: revisedResult => applyResult(revisedResult, true),
     signal: feed.endController?.signal,
-  }));
+  });
+
+  function applyResult(nextResult, revised = false) {
+    card.dataset.verdict = nextResult.verdict.toLowerCase();
+    verdictEl.textContent = `Verdict: ${nextResult.verdict}`;
+    explanationEl.textContent = nextResult.explanation;
+    if (nextResult.sources.length) {
+      const nextEvidence = document.createElement('div');
+      nextEvidence.className = 'claim-evidence';
+      nextEvidence.append(renderSources(nextResult.sources), element('p', formatConfidence(nextResult.confidence), 'confidence'));
+      if (evidenceEl) evidenceEl.replaceWith(nextEvidence);
+      else panel.before(nextEvidence);
+      evidenceEl = nextEvidence;
+    } else if (evidenceEl) {
+      evidenceEl.remove();
+      evidenceEl = undefined;
+    }
+    if (revised && !revisedTag) {
+      revisedTag = element('span', 'Revised', 'revised-tag');
+      meta.append(revisedTag);
+    }
+  }
+
+  card.append(
+    meta,
+    element('h3', `Claim: ${check.claim}`),
+    verdictEl,
+    explanationEl,
+    panel,
+  );
+  applyResult(result);
+
   const scrollTop = claimScroll.scrollTop;
   const readingEarlier = scrollTop > 1 || hasOpenEvidenceInView();
   const previousHeight = readingEarlier ? claimScroll.scrollHeight : 0;
@@ -399,6 +431,7 @@ function stopRechecks(session) {
 function finishSession(session, state, message) {
   if (activeSession !== session) return;
   activeSession = undefined;
+  clearTimeout(session.frameLoadTimer);
   stopRechecks(session);
   for (const { resolve } of session.pendingChecks.splice(0)) {
     resolve({ displayed: false, reason: 'Session ended before connecting.' });
@@ -408,11 +441,18 @@ function finishSession(session, state, message) {
 }
 
 async function closeSession(session) {
+  let timer;
   try {
-    await session.conversation.endSession();
+    await Promise.race([
+      session.conversation.endSession(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Session close timed out.')), closeTimeoutMs);
+      }),
+    ]);
   } catch (error) {
     console.error('Verity session could not close.', error);
   } finally {
+    clearTimeout(timer);
     finishSession(session, 'stopped', 'Session stopped');
   }
 }
@@ -477,13 +517,23 @@ startButton.addEventListener('click', () => {
     frame, claimIds: new Set(), pendingChecks: [], stopping: false,
     usedEvidenceReceipts: new Set(), evidenceSequence: 0,
     endController: new AbortController(), recheckAvailableAt: 0,
+    frameLoadTimer: undefined,
   };
   stopSamplePlayback();
   activeSession = session;
   delete status.dataset.conversationId;
   updateStatus('connecting', 'Starting the room session…');
 
-  frame.addEventListener('load', () => void connectSession(session), { once: true });
+  session.frameLoadTimer = setTimeout(() => {
+    finishSession(session, 'disconnected', 'Could not start Verity. Check your connection and retry.');
+  }, frameLoadTimeoutMs);
+  frame.addEventListener('error', () => {
+    finishSession(session, 'disconnected', 'Could not load Verity voice session. Check your connection and retry.');
+  }, { once: true });
+  frame.addEventListener('load', () => {
+    clearTimeout(session.frameLoadTimer);
+    void connectSession(session);
+  }, { once: true });
   document.body.append(frame);
 });
 

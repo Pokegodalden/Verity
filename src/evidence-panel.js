@@ -42,7 +42,7 @@ function sourceRows(result, sourceLabel, sample) {
   return rows;
 }
 
-function describeChange(previous, result) {
+export function describeChange(previous, result) {
   if (result.verdict.toLowerCase() === 'unverified') return 'No new conclusion. Previous results are still shown.';
   const previousSources = new Set(previous.sources.map(url => url.href));
   const nextSources = new Set(result.sources.map(url => url.href));
@@ -57,7 +57,7 @@ function describeChange(previous, result) {
   return updates.length ? `${verdict} Sources: ${updates.join(', ')}.` : `${verdict} The sources stayed the same.`;
 }
 
-export function createEvidencePanel({ original, sourceLabel, sample = false, recheck, signal }) {
+export function createEvidencePanel({ original, sourceLabel, sample = false, recheck, onResult, signal }) {
   const panel = node('details', undefined, 'evidence-panel');
   const summary = node('summary', 'Show evidence');
   const body = node('div', undefined, 'evidence-body');
@@ -103,6 +103,7 @@ export function createEvidencePanel({ original, sourceLabel, sample = false, rec
         }
 
         const result = outcome.result;
+        const conclusive = result.verdict.toLowerCase() !== 'unverified';
         const revision = node('section', undefined, 'recheck-revision');
         revision.append(
           node('h4', `Recheck · ${result.verdict}`),
@@ -112,8 +113,13 @@ export function createEvidencePanel({ original, sourceLabel, sample = false, rec
           sourceRows(result, sourceLabel, false),
         );
         revisions.prepend(revision);
-        previous = result;
-        feedback.textContent = 'Recheck added to this card.';
+        if (conclusive) {
+          previous = result;
+          onResult?.(result);
+          feedback.textContent = 'Recheck updated this card.';
+        } else {
+          feedback.textContent = 'Recheck added to this card.';
+        }
       } catch {
         if (!signal.aborted) feedback.textContent = 'Could not recheck this claim. Please try again.';
       } finally {
