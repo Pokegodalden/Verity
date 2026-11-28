@@ -42,7 +42,7 @@ function sourceRows(result, sourceLabel, sample) {
   return rows;
 }
 
-function describeChange(previous, result) {
+export function describeChange(previous, result) {
   if (result.verdict.toLowerCase() === 'unverified') return 'No new conclusion. Previous results are still shown.';
   const previousSources = new Set(previous.sources.map(url => url.href));
   const nextSources = new Set(result.sources.map(url => url.href));
@@ -57,7 +57,7 @@ function describeChange(previous, result) {
   return updates.length ? `${verdict} Sources: ${updates.join(', ')}.` : `${verdict} The sources stayed the same.`;
 }
 
-export function createEvidencePanel({ original, sourceLabel, sample = false, recheck, signal }) {
+export function createEvidencePanel({ original, sourceLabel, sample = false, recheck, onResult, signal }) {
   const panel = node('details', undefined, 'evidence-panel');
   const summary = node('summary', 'Show evidence');
   const body = node('div', undefined, 'evidence-body');
@@ -66,19 +66,29 @@ export function createEvidencePanel({ original, sourceLabel, sample = false, rec
     summary.textContent = panel.open ? 'Hide evidence' : 'Show evidence';
   });
 
-  if (original.checkedAt && !sample) body.append(dateLine('Checked ', original.checkedAt));
-  body.append(sourceRows(original, sourceLabel, sample));
+  const originalSection = node('section', undefined, 'original-check');
+  originalSection.append(node('h4', `Original check · ${original.verdict}`));
+  if (original.checkedAt && !sample) originalSection.append(dateLine('Checked ', original.checkedAt));
+  if (original.confidence && original.sources.length) {
+    const conf = original.confidence.trim().toLowerCase();
+    if (conf) originalSection.append(node('p', `${conf[0].toUpperCase()}${conf.slice(1)} confidence`, 'evidence-note'));
+  }
+  if (original.explanation) originalSection.append(node('p', original.explanation, 'evidence-note'));
+  originalSection.append(sourceRows(original, sourceLabel, sample));
+  body.append(originalSection);
 
   if (recheck) {
     const controls = node('div', undefined, 'recheck-controls');
+    const note = node('p', 'Rechecking sends this claim for another evidence search.', 'evidence-note');
+    note.id = `recheck-note-${crypto.randomUUID()}`;
     const button = node('button', 'Recheck', 'recheck-button');
     button.type = 'button';
-    button.setAttribute('aria-description', 'Sends this claim for another evidence search.');
+    button.setAttribute('aria-describedby', note.id);
     const feedback = node('p', '', 'recheck-feedback');
     feedback.setAttribute('role', 'status');
     const revisions = node('div', undefined, 'recheck-history');
     controls.append(button, feedback);
-    body.append(node('p', 'Rechecking sends this claim for another evidence search.', 'evidence-note'), controls, revisions);
+    body.append(note, controls, revisions);
     let running = false;
     let previous = original;
 
@@ -103,6 +113,7 @@ export function createEvidencePanel({ original, sourceLabel, sample = false, rec
         }
 
         const result = outcome.result;
+        const conclusive = result.verdict.toLowerCase() !== 'unverified';
         const revision = node('section', undefined, 'recheck-revision');
         revision.append(
           node('h4', `Recheck · ${result.verdict}`),
@@ -112,8 +123,13 @@ export function createEvidencePanel({ original, sourceLabel, sample = false, rec
           sourceRows(result, sourceLabel, false),
         );
         revisions.prepend(revision);
-        previous = result;
-        feedback.textContent = 'Recheck added to this card.';
+        if (conclusive) {
+          previous = result;
+          onResult?.(result);
+          feedback.textContent = 'Recheck updated this card.';
+        } else {
+          feedback.textContent = 'Recheck added to this card.';
+        }
       } catch {
         if (!signal.aborted) feedback.textContent = 'Could not recheck this claim. Please try again.';
       } finally {

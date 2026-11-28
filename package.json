@@ -4,13 +4,15 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test"
   },
   "type": "module",
   "dependencies": {
     "@elevenlabs/client": "1.35.0"
   },
   "devDependencies": {
+    "playwright-core": "^1.65.1",
     "vite": "8.3.7"
   },
   "private": true

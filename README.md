@@ -21,7 +21,7 @@ Room audio goes to ElevenLabs for live fact-checking. Audio saving is off for ne
 
 Open **Show evidence** on a check to read retrieved excerpts. During a live session, **Recheck** sends the selected claim to Verity for a fresh search and adds the result to the same card. Sample cards show curated evidence and work with the mic off.
 
-Live evidence requires the ElevenLabs search tool to bind its result list, query, and request ID to `evidence_results`, `evidence_claim`, and `evidence_receipt` on `push_fact_check`. The client opens a recheck through the active conversation and matches the returned `recheck_id` to the request. Older tool configurations show their source links and an excerpt fallback.
+Live evidence requires the ElevenLabs search tool to bind its result list, query, and request ID to `evidence_results`, `evidence_claim`, and `evidence_receipt` on `push_fact_check`. The client opens a recheck through the active conversation and matches the returned `recheck_id` to the request. Older tool configurations show their source links and an excerpt fallback. Rechecks display **Searching sources…** immediately; passive voice searches also show it when the ElevenLabs agent subscribes to `agent_tool_request`.
 
 ## Build
 

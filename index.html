@@ -40,9 +40,17 @@
             <p id="count" aria-live="polite">0 checks</p>
             <span class="feed-order" id="feed-order" hidden>· &nbsp;Latest first</span>
             <button id="new-checks" type="button" aria-controls="claim-scroll" hidden>New checks ↑</button>
+            <button id="export-notes" type="button" hidden>Export notes</button>
             <button id="clear-samples" type="button" aria-controls="claim-scroll" hidden>Clear samples</button>
           </div>
         </header>
+        <div id="feed-filters" class="feed-filters" role="group" aria-label="Filter checks by verdict" hidden>
+          <button class="filter-pill is-active" type="button" data-filter="all" aria-pressed="true">All</button>
+          <button class="filter-pill" type="button" data-filter="false" aria-pressed="false">False</button>
+          <button class="filter-pill" type="button" data-filter="unverified" aria-pressed="false">Unverified</button>
+          <button class="filter-pill" type="button" data-filter="true" aria-pressed="false">True</button>
+        </div>
+        <p id="feed-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></p>
         <div id="claim-scroll" class="claim-scroll" role="region" aria-label="Scrollable fact-checks" tabindex="0">
           <div id="empty" class="empty">
             <span class="empty-icon"><img src="/room-notes/empty-layers.svg" alt="" width="24" height="24"></span>
@@ -50,6 +58,7 @@
             <p id="empty-message">Start a room session or try examples with the mic off.</p>
             <button id="try-sample" type="button" aria-controls="claim-scroll" aria-describedby="empty-message">Try a sample check</button>
           </div>
+          <p id="filter-empty" class="filter-empty" hidden>No checks match this filter.</p>
           <div id="claims"></div>
         </div>
       </section>
@@ -74,12 +83,17 @@
             <span class="input-label">Input level</span>
             <span class="meter-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
           </div>
-          <button class="mic-action" id="start" type="button" aria-describedby="mic-privacy">
-            <img src="/room-notes/mic-start.svg" alt="" width="17" height="17">Turn on mic
-          </button>
-          <button class="mic-action" id="stop" type="button" hidden disabled>
-            <img src="/room-notes/mute-stop.svg" alt="" width="17" height="17">Turn off mic
-          </button>
+          <div class="mic-actions">
+            <button class="mic-action" id="start" type="button" aria-describedby="mic-privacy">
+              <img src="/room-notes/mic-start.svg" alt="" width="17" height="17">Turn on mic
+            </button>
+            <button class="mic-action mic-mute" id="mute" type="button" aria-pressed="false" title="Mute microphone (M while mic bar is focused)" hidden disabled>
+              Mute
+            </button>
+            <button class="mic-action" id="stop" type="button" hidden disabled>
+              <img src="/room-notes/mute-stop.svg" alt="" width="17" height="17">Turn off mic
+            </button>
+          </div>
         </div>
       </footer>
     </main>
