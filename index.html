@@ -40,13 +40,15 @@
             <p id="count" aria-live="polite">0 checks</p>
             <span class="feed-order" id="feed-order" hidden>· &nbsp;Latest first</span>
             <button id="new-checks" type="button" aria-controls="claim-scroll" hidden>New checks ↑</button>
+            <button id="clear-samples" type="button" aria-controls="claim-scroll" hidden>Clear samples</button>
           </div>
         </header>
         <div id="claim-scroll" class="claim-scroll" role="region" aria-label="Scrollable fact-checks" tabindex="0">
           <div id="empty" class="empty">
             <span class="empty-icon"><img src="/room-notes/empty-layers.svg" alt="" width="24" height="24"></span>
             <p class="empty-title">No checks yet</p>
-            <p id="empty-message">Turn on the mic to start a room session.</p>
+            <p id="empty-message">Start a room session or try examples with the mic off.</p>
+            <button id="try-sample" type="button" aria-controls="claim-scroll" aria-describedby="empty-message">Try a sample check</button>
           </div>
           <div id="claims"></div>
         </div>

@@ -126,9 +126,10 @@ h1 {
 .feed { display: flex; flex: 1; flex-direction: column; min-height: 84px; gap: 11px; margin-top: 19px; }
 .feed-heading { flex: none; min-height: 30px; gap: 8px; }
 .feed-heading h2 { font-size: 19px; line-height: 26px; }
-.feed-actions { gap: 7px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.feed-actions { flex-wrap: wrap; justify-content: end; gap: 7px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .feed-actions > * { white-space: nowrap; }
 #new-checks { padding: 4px 9px; background: var(--tint); color: var(--accent); font-size: 12px; }
+#clear-samples { min-height: 28px; padding: 4px 9px; background: var(--surface); border-color: var(--line); color: var(--accent); font-size: 12px; }
 .claim-scroll {
   flex: 1;
   min-height: 0;
@@ -152,6 +153,8 @@ h1 {
 .empty-icon { width: 49px; height: 49px; border-radius: 15px; }
 .empty-title { font-size: 21px; font-weight: 700; line-height: 29px; }
 #empty-message { font-size: 14px; line-height: 19px; color: var(--muted); }
+#try-sample { min-height: 44px; padding: 8px 16px; background: var(--tint); border-color: var(--line); color: var(--accent); }
+#try-sample:hover, #clear-samples:not(:disabled):hover { border-color: var(--accent); }
 #claims { display: grid; gap: 11px; }
 .claim {
   --card-bg: #eef0ef;
@@ -182,6 +185,7 @@ h1 {
 }
 .speaker { font-weight: 600; }
 .claim-time { color: var(--muted); font: 500 12px / 16px var(--mono); }
+.sample-tag { margin-inline-start: auto; padding: 2px 7px; border: 1px solid var(--card-line); border-radius: 6px; color: var(--muted); font: 500 11px / 15px var(--mono); }
 .claim h3, .verdict { font-size: 18px; font-weight: 600; line-height: 24px; }
 .verdict { color: var(--verdict-ink); }
 .explanation { color: var(--muted); font-size: 14px; line-height: 19px; }

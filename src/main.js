@@ -1,4 +1,5 @@
 import './style.css';
+import { sampleChecks } from './sample-checks.js';
 
 const startButton = document.querySelector('#start');
 const stopButton = document.querySelector('#stop');
@@ -14,6 +15,8 @@ const newChecksButton = document.querySelector('#new-checks');
 const claimScroll = document.querySelector('#claim-scroll');
 const empty = document.querySelector('#empty');
 const emptyMessage = document.querySelector('#empty-message');
+const sampleButton = document.querySelector('#try-sample');
+const clearSamplesButton = document.querySelector('#clear-samples');
 const claims = document.querySelector('#claims');
 const welcomeGuide = document.querySelector('#welcome-guide');
 const guideButton = document.querySelector('#open-guide');
@@ -23,12 +26,15 @@ const demoVideo = document.querySelector('#demo-video');
 const demoMessage = document.querySelector('#demo-message');
 const demoFallback = document.querySelector('#demo-fallback');
 const guideKey = 'verity-welcome-guide-seen';
+const idleFeedMessage = emptyMessage.textContent;
+const sampleIntervalMs = 2000;
 const requiredFields = [
   'claim_id', 'speaker', 'timestamp', 'claim', 'verdict',
   'confidence', 'explanation',
 ];
 
 let activeSession;
+let sampleRun;
 let newChecks = 0;
 let inputTimer;
 let demoMedia;
@@ -113,6 +119,8 @@ function updateStatus(state, message) {
   startButton.hidden = startButton.disabled = sessionActive;
   demoButton.disabled = sessionActive;
   demoButton.title = sessionActive ? 'Turn off the mic to watch the demo.' : '';
+  sampleButton.hidden = sessionActive;
+  clearSamplesButton.disabled = sessionActive;
   stopButton.hidden = !sessionActive;
   stopButton.disabled = !canStop;
   if (focusedControl === startButton && canStop) stopButton.focus({ preventScroll: true });
@@ -130,9 +138,7 @@ function updateStatus(state, message) {
     }, 50);
   }
   if (!claims.childElementCount) {
-    emptyMessage.textContent = live
-      ? 'Listening for checkable claims.'
-      : 'Turn on the mic to start a room session.';
+    emptyMessage.textContent = live ? 'Listening for checkable claims.' : idleFeedMessage;
   }
 }
 
@@ -145,7 +151,12 @@ function element(tag, value, className) {
 
 function sourceLabel(url) {
   const host = url.hostname.replace(/^www\./, '');
-  if (host === 'science.nasa.gov') return url.pathname.includes('/mars/moons') ? 'NASA · Mars moons' : 'NASA Science';
+  if (host === 'science.nasa.gov') {
+    if (url.pathname.includes('/mars/moons')) return 'NASA · Mars moons';
+    if (url.pathname === '/sun/facts/') return 'NASA · Sun facts';
+    if (url.pathname === '/jupiter/jupiter-facts/') return 'NASA · Jupiter facts';
+    return 'NASA Science';
+  }
   if (host.endsWith('.wikipedia.org') && url.pathname.startsWith('/wiki/')) {
     try {
       return 'Wikipedia · ' + decodeURIComponent(url.pathname.slice(6)).replaceAll('_', ' ');
@@ -193,12 +204,12 @@ function renderSources(urls) {
   return list;
 }
 
-function addClaim(session, check) {
+function addClaim(feed, check) {
   if (!requiredFields.every(field => typeof check?.[field] === 'string' && check[field].trim())) {
     console.warn('Verity sent an incomplete fact-check.');
     return { displayed: false, reason: 'Incomplete fact-check.' };
   }
-  if (session.claimIds.has(check.claim_id)) return { displayed: false, reason: 'Duplicate claim ID.' };
+  if (feed.claimIds.has(check.claim_id)) return { displayed: false, reason: 'Duplicate claim ID.' };
 
   const sources = sourceLinks(check.sources);
   const verdict = sources.length ? check.verdict.trim() : 'Unverified';
@@ -216,6 +227,7 @@ function addClaim(session, check) {
   const divider = element('span', '·');
   divider.setAttribute('aria-hidden', 'true');
   meta.append(initial, element('span', check.speaker, 'speaker'), divider, element('span', check.timestamp, 'claim-time'));
+  if (feed.isSample) meta.append(element('span', 'Sample', 'sample-tag'));
   card.append(
     meta,
     element('h3', `Claim: ${check.claim}`),
@@ -234,7 +246,7 @@ function addClaim(session, check) {
   const previousHeight = readingEarlier ? claimScroll.scrollHeight : 0;
   if (!readingEarlier) card.classList.add('arriving');
   claims.prepend(card);
-  session.claimIds.add(check.claim_id);
+  feed.claimIds.add(check.claim_id);
   empty.hidden = true;
   if (readingEarlier) {
     // Offset the added height so the card the viewer is reading stays in place.
@@ -244,11 +256,54 @@ function addClaim(session, check) {
     setNewChecks(0);
   }
 
-  const total = session.claimIds.size;
-  count.textContent = `${total} ${total === 1 ? 'check' : 'checks'}`;
+  const total = feed.claimIds.size;
+  const label = feed.isSample ? 'sample check' : 'check';
+  count.textContent = `${total} ${label}${total === 1 ? '' : 's'}`;
   feedOrder.hidden = false;
   return { displayed: true, verdict, sourceCount: sources.length };
 }
+
+function resetFeed() {
+  claims.replaceChildren();
+  claimScroll.scrollTop = 0;
+  setNewChecks(0);
+  count.textContent = '0 checks';
+  feedOrder.hidden = true;
+  clearSamplesButton.hidden = true;
+  empty.hidden = false;
+}
+
+function stopSamplePlayback() {
+  if (sampleRun) clearTimeout(sampleRun.timer);
+}
+
+sampleButton.addEventListener('click', () => {
+  if (activeSession || sampleRun || claims.childElementCount) return;
+
+  const run = { claimIds: new Set(), isSample: true, timer: undefined };
+  sampleRun = run;
+  clearSamplesButton.hidden = false;
+  const restoreFocus = document.activeElement === sampleButton;
+
+  function showSample(index) {
+    if (activeSession || sampleRun !== run) return;
+    addClaim(run, sampleChecks[index]);
+    if (index + 1 < sampleChecks.length) {
+      run.timer = setTimeout(() => showSample(index + 1), sampleIntervalMs);
+    }
+  }
+
+  showSample(0);
+  if (restoreFocus) claimScroll.focus({ preventScroll: true });
+});
+
+clearSamplesButton.addEventListener('click', () => {
+  if (activeSession || !sampleRun) return;
+  stopSamplePlayback();
+  sampleRun = undefined;
+  resetFeed();
+  sampleButton.focus({ preventScroll: true });
+});
 
 function receiveClaim(session, check) {
   if (activeSession !== session || session.stopping) {
@@ -297,12 +352,8 @@ async function connectSession(session) {
     session.conversation = conversation;
     status.dataset.conversationId = conversation.getId();
     // A failed or cancelled connection leaves the last session's feed intact.
-    claims.replaceChildren();
-    claimScroll.scrollTop = 0;
-    setNewChecks(0);
-    count.textContent = '0 checks';
-    feedOrder.hidden = true;
-    empty.hidden = false;
+    sampleRun = undefined;
+    resetFeed();
     updateStatus('live', 'Verity is listening');
     for (const { check, resolve } of session.pendingChecks.splice(0)) {
       resolve(addClaim(session, check));
@@ -333,6 +384,7 @@ startButton.addEventListener('click', () => {
   frame.src = '/session.html';
 
   const session = { frame, claimIds: new Set(), pendingChecks: [], stopping: false };
+  stopSamplePlayback();
   activeSession = session;
   delete status.dataset.conversationId;
   updateStatus('connecting', 'Starting the room session…');
