@@ -13,9 +13,11 @@ npm ci
 npm run dev
 ```
 
-Dismiss the Welcome Guide, select **Turn on mic**, allow microphone access, and wait for **Mic on**. After the greeting, say “The capital city of France is Paris.” Wait for the fact-check card, then select **Turn off mic**. Verity’s current ElevenLabs settings record voice during sessions.
+Dismiss the Welcome Guide, select **Turn on mic**, allow microphone access, and wait for **Mic on**. After the greeting, say “The capital city of France is Paris.” Wait for the fact-check card, then select **Turn off mic**.
 
-**Turn off mic** can also cancel an in-progress connection. If the connection drops, the feed stays visible until you start a new session.
+Room audio goes to ElevenLabs for live fact-checking. Audio saving is off for new sessions, and new transcripts are scheduled for deletion with zero-day retention.
+
+**Turn off mic** can also cancel an in-progress connection. If the connection drops, the feed stays visible until a new session connects. A check without a usable source link is shown as **Unverified**.
 
 ## Build
 

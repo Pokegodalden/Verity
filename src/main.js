@@ -25,7 +25,7 @@ const demoFallback = document.querySelector('#demo-fallback');
 const guideKey = 'verity-welcome-guide-seen';
 const requiredFields = [
   'claim_id', 'speaker', 'timestamp', 'claim', 'verdict',
-  'confidence', 'explanation', 'sources',
+  'confidence', 'explanation',
 ];
 
 let activeSession;
@@ -156,44 +156,59 @@ function sourceLabel(url) {
   return host;
 }
 
-function renderSources(value) {
+function sourceLinks(value) {
+  if (typeof value !== 'string') return [];
+  const urls = [];
+  for (const part of value.split('|')) {
+    const source = part.trim();
+    if (!/^https?:\/\/[^/\s]/i.test(source)) continue;
+    try {
+      const url = new URL(source);
+      if (url.hostname && !url.username && !url.password) urls.push(url);
+    } catch {
+      // Evidence can include malformed URLs or a plain-text explanation.
+    }
+  }
+  return urls;
+}
+
+function renderSources(urls) {
   const list = document.createElement('ul');
   list.className = 'sources';
-  for (const source of value.split('|').map(part => part.trim()).filter(Boolean)) {
+  for (const url of urls) {
     const item = document.createElement('li');
-    const url = URL.parse(source);
-    if (url && ['https:', 'http:'].includes(url.protocol)) {
-      const link = element('a', sourceLabel(url));
-      link.href = url.href;
-      link.title = source;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      const arrow = document.createElement('img');
-      arrow.src = '/room-notes/source-arrow.svg';
-      arrow.alt = '';
-      arrow.width = arrow.height = 12;
-      link.append(arrow);
-      item.append(link);
-    } else {
-      item.textContent = source;
-    }
+    const link = element('a', sourceLabel(url));
+    link.href = url.href;
+    link.title = url.href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    const arrow = document.createElement('img');
+    arrow.src = '/room-notes/source-arrow.svg';
+    arrow.alt = '';
+    arrow.width = arrow.height = 12;
+    link.append(arrow);
+    item.append(link);
     list.append(item);
   }
   return list;
 }
 
 function addClaim(session, check) {
-  if (activeSession !== session || session.stopping) return;
   if (!requiredFields.every(field => typeof check?.[field] === 'string' && check[field].trim())) {
     console.warn('Verity sent an incomplete fact-check.');
-    return;
+    return { displayed: false, reason: 'Incomplete fact-check.' };
   }
-  if (session.claimIds.has(check.claim_id)) return;
-  session.claimIds.add(check.claim_id);
+  if (session.claimIds.has(check.claim_id)) return { displayed: false, reason: 'Duplicate claim ID.' };
+
+  const sources = sourceLinks(check.sources);
+  const verdict = sources.length ? check.verdict.trim() : 'Unverified';
+  const explanation = sources.length
+    ? check.explanation
+    : 'Insufficient evidence. No valid source was provided for this claim.';
 
   const card = document.createElement('article');
   card.className = 'claim';
-  card.dataset.verdict = check.verdict.trim().toLowerCase();
+  card.dataset.verdict = verdict.toLowerCase();
   const meta = document.createElement('div');
   meta.className = 'claim-meta';
   const initial = element('span', [...check.speaker.trim()][0].toLocaleUpperCase(), 'speaker-initial');
@@ -201,22 +216,25 @@ function addClaim(session, check) {
   const divider = element('span', '·');
   divider.setAttribute('aria-hidden', 'true');
   meta.append(initial, element('span', check.speaker, 'speaker'), divider, element('span', check.timestamp, 'claim-time'));
-  const evidence = document.createElement('div');
-  evidence.className = 'claim-evidence';
-  const confidence = check.confidence.trim();
-  evidence.append(renderSources(check.sources), element('p', `${confidence[0].toUpperCase()}${confidence.slice(1)} confidence`, 'confidence'));
   card.append(
     meta,
     element('h3', `Claim: ${check.claim}`),
-    element('p', `Verdict: ${check.verdict}`, 'verdict'),
-    element('p', check.explanation, 'explanation'),
-    evidence,
+    element('p', `Verdict: ${verdict}`, 'verdict'),
+    element('p', explanation, 'explanation'),
   );
+  if (sources.length) {
+    const evidence = document.createElement('div');
+    evidence.className = 'claim-evidence';
+    const confidence = check.confidence.trim();
+    evidence.append(renderSources(sources), element('p', `${confidence[0].toUpperCase()}${confidence.slice(1)} confidence`, 'confidence'));
+    card.append(evidence);
+  }
   const scrollTop = claimScroll.scrollTop;
   const readingEarlier = scrollTop > 1;
   const previousHeight = readingEarlier ? claimScroll.scrollHeight : 0;
   if (!readingEarlier) card.classList.add('arriving');
   claims.prepend(card);
+  session.claimIds.add(check.claim_id);
   empty.hidden = true;
   if (readingEarlier) {
     // Offset the added height so the card the viewer is reading stays in place.
@@ -229,11 +247,23 @@ function addClaim(session, check) {
   const total = session.claimIds.size;
   count.textContent = `${total} ${total === 1 ? 'check' : 'checks'}`;
   feedOrder.hidden = false;
+  return { displayed: true, verdict, sourceCount: sources.length };
+}
+
+function receiveClaim(session, check) {
+  if (activeSession !== session || session.stopping) {
+    return { displayed: false, reason: 'Session ended.' };
+  }
+  if (session.conversation) return addClaim(session, check);
+  return new Promise(resolve => session.pendingChecks.push({ check, resolve }));
 }
 
 function finishSession(session, state, message) {
   if (activeSession !== session) return;
   activeSession = undefined;
+  for (const { resolve } of session.pendingChecks.splice(0)) {
+    resolve({ displayed: false, reason: 'Session ended before connecting.' });
+  }
   session.frame.remove();
   updateStatus(state, message);
 }
@@ -252,7 +282,7 @@ async function connectSession(session) {
   if (activeSession !== session) return;
   try {
     const conversation = await session.frame.contentWindow.startVerityConversation({
-      clientTools: { push_fact_check: check => addClaim(session, check) },
+      clientTools: { push_fact_check: check => receiveClaim(session, check) },
       onDisconnect: details => {
         if (session.stopping) return;
         finishSession(session, 'disconnected', 'Session disconnected. Start again to reconnect.');
@@ -266,7 +296,17 @@ async function connectSession(session) {
     if (activeSession !== session) return;
     session.conversation = conversation;
     status.dataset.conversationId = conversation.getId();
+    // A failed or cancelled connection leaves the last session's feed intact.
+    claims.replaceChildren();
+    claimScroll.scrollTop = 0;
+    setNewChecks(0);
+    count.textContent = '0 checks';
+    feedOrder.hidden = true;
+    empty.hidden = false;
     updateStatus('live', 'Verity is listening');
+    for (const { check, resolve } of session.pendingChecks.splice(0)) {
+      resolve(addClaim(session, check));
+    }
   } catch (error) {
     if (activeSession !== session) return;
     console.error('Verity could not start.', error);
@@ -292,14 +332,8 @@ startButton.addEventListener('click', () => {
   frame.allow = 'microphone; autoplay';
   frame.src = '/session.html';
 
-  const session = { frame, claimIds: new Set(), stopping: false };
+  const session = { frame, claimIds: new Set(), pendingChecks: [], stopping: false };
   activeSession = session;
-  claims.replaceChildren();
-  claimScroll.scrollTop = 0;
-  setNewChecks(0);
-  count.textContent = '0 checks';
-  feedOrder.hidden = true;
-  empty.hidden = false;
   delete status.dataset.conversationId;
   updateStatus('connecting', 'Starting the room session…');
 

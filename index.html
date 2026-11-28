@@ -52,7 +52,7 @@
         </div>
       </section>
       <footer class="session-footer">
-        <p class="privacy">Live sessions record room audio.</p>
+        <p class="privacy" id="mic-privacy">Room audio goes to ElevenLabs for live fact-checking. Audio saving is off, and new transcripts are scheduled for deletion.</p>
         <div id="mic-bar" class="mic-bar" aria-label="Room microphone">
           <div class="mic-status">
             <span class="mic-icon">
@@ -72,7 +72,7 @@
             <span class="input-label">Input level</span>
             <span class="meter-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
           </div>
-          <button class="mic-action" id="start" type="button">
+          <button class="mic-action" id="start" type="button" aria-describedby="mic-privacy">
             <img src="/room-notes/mic-start.svg" alt="" width="17" height="17">Turn on mic
           </button>
           <button class="mic-action" id="stop" type="button" hidden disabled>
